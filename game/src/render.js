@@ -184,18 +184,24 @@ function drawBoss(ctx, boss, t) {
     ctx.beginPath(); ctx.arc(x - 26, y + 22, 26, 0, Math.PI * 2); ctx.fill();
     ctx.beginPath(); ctx.arc(x + 26, y + 22, 26, 0, Math.PI * 2); ctx.fill();
   }
-  // pulsing arrows marking the gap
-  const pulse = 0.6 + Math.sin(t * 5) * 0.4;
+  // pulsing arrows marking the gap — Gonka fix 2: the pulse never drops
+  // below 0.55 (they faded to near-invisible), the arrows are the rings'
+  // gold with a dark outline, and the globalAlpha is reset to 1 before
+  // the text so FLY THROUGH is always dark-on-white, never washed out.
+  const pulse = 0.55 + Math.sin(t * 5) * 0.45;
   ctx.globalAlpha = pulse;
-  ctx.fillStyle = '#ffe14d';
+  ctx.fillStyle = '#ffc93c';
+  ctx.strokeStyle = '#3a3348';
+  ctx.lineWidth = 3;
   const ax = x - 90;
   ctx.beginPath();
   ctx.moveTo(ax, gapTop + 26); ctx.lineTo(ax + 26, gapTop + 2); ctx.lineTo(ax + 26, gapTop + 50);
-  ctx.closePath(); ctx.fill();
+  ctx.closePath(); ctx.fill(); ctx.stroke();
   ctx.beginPath();
   ctx.moveTo(ax, gapBot - 26); ctx.lineTo(ax + 26, gapBot - 2); ctx.lineTo(ax + 26, gapBot - 50);
-  ctx.closePath(); ctx.fill();
+  ctx.closePath(); ctx.fill(); ctx.stroke();
   // dark text with a white stroke: readable against the pale sky
+  ctx.globalAlpha = 1;
   ctx.font = 'bold 22px sans-serif';
   ctx.textAlign = 'center';
   ctx.strokeStyle = 'rgba(255,255,255,0.95)';
@@ -231,8 +237,9 @@ function drawPlane(ctx, plane, t) {
   else ctx.rotate(plane.angle);
   if (plane.invuln > 0 && Math.floor(t * 12) % 2 === 0) ctx.globalAlpha = 0.35;
   ctx.shadowColor = 'rgba(0,0,0,0.25)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 3;
-  // the plane is drawn 1.5x its collision radius: a big, readable hero
-  drawPlaneShape(ctx, 1.5);
+  // the plane is drawn 1.75x its collision radius: a big, readable hero
+  // (Kilo review: the 1.5x plane read small). The hitbox stays 16.
+  drawPlaneShape(ctx, 1.75);
   ctx.restore();
 }
 
@@ -287,6 +294,19 @@ function drawHUD(ctx, world) {
     ctx.fillStyle = '#ff9f1c';
     ctx.fillText(`${w.active.kind.toUpperCase()} ${left}s`, c.width - 20, 66);
   }
+  // Kilo fix 4: the death cause, shown for ~1 s after a hit, so the player
+  // always knows what cost the life ("STORM CLOUD!" / "BIRD STRIKE!" /
+  // "STORM FRONT!"). Red text with a white outline, readable over any sky.
+  if (w.deathCause && w.time < w.deathCause.until) {
+    ctx.font = 'bold 40px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = '#ffffff';
+    ctx.fillStyle = '#ff2e4d';
+    ctx.strokeText(w.deathCause.text, c.width / 2, 120);
+    ctx.fillText(w.deathCause.text, c.width / 2, 120);
+  }
   ctx.restore();
 }
 
@@ -316,6 +336,26 @@ function drawTitle(ctx, world, t) {
     ctx.fillStyle = '#5b5470';
     ctx.fillText(`BEST ${Math.floor(world.best)}`, c.width / 2, 480);
   }
+  // Gonka fix 1: the title screen was empty sky below the text. A gold
+  // ring arc with the paper plane flying through the middle ring fills the
+  // dead space and shows the game's verb before the first click.
+  const ringY = 590;
+  for (const [rx, rr] of [[440, 46], [640, 62], [840, 46]]) {
+    ctx.save();
+    ctx.translate(rx, ringY);
+    ctx.strokeStyle = '#ffc93c';
+    ctx.lineWidth = 10;
+    ctx.beginPath(); ctx.arc(0, 0, rr, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = '#e8a91c';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(0, 0, rr - 9, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+  ctx.save();
+  ctx.translate(640, ringY);
+  ctx.shadowColor = 'rgba(0,0,0,0.25)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 3;
+  drawPlaneShape(ctx, 1.75);
+  ctx.restore();
   ctx.restore();
 }
 
@@ -386,4 +426,14 @@ export function drawWorld(ctx, world, particles, t) {
   if (world.state === 'title') drawTitle(ctx, world, t);
   if (world.state === 'paused') drawPaused(ctx);
   if (world.state === 'gameover') drawGameOver(ctx, world);
+
+  // Kilo fix 3: a brief red flash on every hit, so the loss of a life is
+  // visible in the same frame (not only a shake + a heart disappearing).
+  if (world.flash > 0) {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, (world.flash / 0.12)) * 0.32;
+    ctx.fillStyle = '#ff2e4d';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.restore();
+  }
 }

@@ -43,6 +43,9 @@ export function createWorld(seed) {
     updraftTimer: 5.0, gustTimer: 4.0, powerupAt: 9,
     powerupGiven: false,
     updraftScore: 0,          // fractional updraft score accumulator
+    lastRingY: null,       // Kilo fix 1: previous ring height (reachable chains)
+    flash: 0,              // Kilo fix 3: seconds of hit screen-flash left
+    deathCause: null,      // Kilo fix 4: { text, until } shown after a hit
     events: [],
   };
 }
@@ -61,8 +64,16 @@ function emit(world, type, x, y, extra) {
 
 function spawnRing(world, big) {
   const r = big ? c.bossRingRadius : ringRadius(world.wave);
+  // Kilo review fix 1: consecutive rings must be reachable — the next ring's
+  // height is within +-200 px of the previous ring, so the combo (the main
+  // scoring driver) rewards skill, not luck. A 500 px jump in 1.15 s was
+  // geometrically impossible to chase.
+  let y;
+  if (world.lastRingY == null) y = world.rng.range(90, 630);
+  else y = clamp(world.lastRingY + world.rng.range(-200, 200), 90, 630);
+  world.lastRingY = y;
   world.rings.push({
-    x: 1350, y: world.rng.range(90, 630), r,
+    x: 1350, y, r,
     big: !!big, passed: false, missed: false, prevX: 1350,
   });
 }
@@ -118,12 +129,13 @@ function startBoss(world) {
   emit(world, 'boss', world.boss.x, world.boss.gapY);
 }
 
-function loseLife(world) {
+function loseLife(world, cause) {
   // a shield power-up absorbs one hit instead of costing a life
   if (world.active && world.active.kind === 'shield' && world.time < world.active.until) {
     world.active = null;
     world.plane.invuln = c.invulnSeconds;
     world.plane.tumbling = 0.5;
+    world.flash = 0.12;
     emit(world, 'shield', world.plane.x, world.plane.y);
     return;
   }
@@ -132,6 +144,10 @@ function loseLife(world) {
   world.plane.invuln = c.invulnSeconds;
   world.plane.tumbling = 0.8;
   world.active = null;
+  // Kilo fix 3 (screen flash) + fix 4 (death-cause text): every death has
+  // a visible cause, readable in the same frame as the hit.
+  world.flash = 0.12;
+  world.deathCause = { text: cause || 'STORM CLOUD!', until: world.time + 1.0 };
   emit(world, 'hit', world.plane.x, world.plane.y);
   if (world.lives <= 0) {
     world.state = 'gameover';
@@ -177,6 +193,7 @@ export function stepWorld(world, input, dt) {
   if (world.slowmo > 0) world.slowmo -= dt;
   world.time += gdt;
   world.waveTime += gdt;
+  if (world.flash > 0) world.flash -= dt;
   const scroll = scrollSpeed(world.wave);
   const mult = comboMultiplier(world.combo) * (world.active && world.active.kind === 'tailwind' && world.time < world.active.until ? 2 : 1);
   const p = world.plane;
@@ -289,12 +306,12 @@ export function stepWorld(world, input, dt) {
   // --- storm clouds: hit or close call ---
   if (p.invuln <= 0) {
     for (const cl of world.clouds) {
-      if (circleHit(p.x, p.y, c.planeRadius, cl.x, cl.y, cl.r * 0.82)) { loseLife(world); break; }
+      if (circleHit(p.x, p.y, c.planeRadius, cl.x, cl.y, cl.r * 0.82)) { loseLife(world, 'STORM CLOUD!'); break; }
     }
   }
   if (world.state === 'playing') {
     for (const b of world.birds) {
-      if (p.invuln <= 0 && circleHit(p.x, p.y, c.planeRadius, b.x, b.y, c.birdRadius + 6)) { loseLife(world); break; }
+      if (p.invuln <= 0 && circleHit(p.x, p.y, c.planeRadius, b.x, b.y, c.birdRadius + 6)) { loseLife(world, 'BIRD STRIKE!'); break; }
     }
   }
   if (world.state === 'playing') {
@@ -329,7 +346,7 @@ export function stepWorld(world, input, dt) {
       const inGap = p.y > b.gapY - b.gapH / 2 && p.y < b.gapY + b.gapH / 2;
       b.passed = true;
       if (inGap) emit(world, 'bossclear', p.x, p.y);
-      else if (p.invuln <= 0) loseLife(world);
+      else if (p.invuln <= 0) loseLife(world, 'STORM FRONT!');
     }
     if (b.passed && !b.ringSpawned && b.x < p.x - 120) {
       b.ringSpawned = true;
